@@ -50,7 +50,7 @@ Note that you can use the `:append` modifier to inherit parent values for inclus
 </main>
 ```
 
-Finally, note that if you include a non-input element, all input elements enclosed in that element will be included.
+When you include a form, htmx uses the browser's `FormData` for that form. This includes associated controls outside the form and values supplied by form-associated custom elements. Unselected file inputs do not add values when included. For other non-input elements, htmx includes the input elements they contain.
 
 ## Notes
 

@@ -32,6 +32,120 @@ describe('hx-include attribute', function() {
         assert.equal(new URL(fetchMock.calls[0].url, location.href).searchParams.get('notify'), null)
     })
 
+    customElements.define('hx-include-date-range', class extends HTMLElement {
+        static formAssociated = true;
+
+        constructor() {
+            super();
+            const data = new FormData();
+            data.append('date', '2026-01-01');
+            data.append('date', '2026-01-31');
+            this.attachInternals().setFormValue(data);
+        }
+    });
+
+    it('uses native form values for GET with an included form', async function () {
+        mockResponse('GET', '/include', 'OK');
+        createProcessedHTML(`
+            <form>
+                <input name="q" value="hello">
+                <hx-include-date-range></hx-include-date-range>
+                <span name="icon"></span>
+                <button id="trigger" type="button" name="action" value="search"
+                        hx-get="/include" hx-include="closest form">Search</button>
+            </form>
+        `);
+        find('#trigger').click();
+        await forRequest();
+        const params = new URL(fetchMock.calls[0].url, location.href).searchParams;
+        assert.deepEqual([...params], [
+            ['action', 'search'], ['q', 'hello'], ['date', '2026-01-01'], ['date', '2026-01-31']
+        ]);
+    });
+
+    it('does not add the same control twice when a GET input includes its form', async function () {
+        mockResponse('GET', '/include', 'OK');
+        createProcessedHTML(`
+            <form>
+                <input id="trigger" name="q" value="hello" hx-get="/include"
+                       hx-trigger="click" hx-include="closest form">
+                <input name="page" value="1">
+            </form>
+        `);
+        find('#trigger').click();
+        await forRequest();
+        const params = new URL(fetchMock.calls[0].url, location.href).searchParams;
+        assert.deepEqual([...params], [['q', 'hello'], ['page', '1']]);
+    });
+
+    for (const buttonInsideForm of [false, true]) {
+        it(`uses native form values only once for POST ${buttonInsideForm ? 'inside' : 'outside'} the included form`, async function () {
+            mockResponse('POST', '/include', 'OK');
+            const trigger = '<button id="trigger" type="button" hx-post="/include" hx-include="#q, #f">Search</button>';
+            createProcessedHTML(`
+                <form id="f">
+                    <input id="q" name="q" value="hello">
+                    <hx-include-date-range></hx-include-date-range>
+                    <span name="icon"></span>
+                    ${buttonInsideForm ? trigger : ''}
+                </form>
+                ${buttonInsideForm ? '' : trigger}
+            `);
+            find('#trigger').click();
+            await forRequest();
+            assert.deepEqual([...fetchMock.calls[0].request.body], [
+                ['q', 'hello'], ['date', '2026-01-01'], ['date', '2026-01-31']
+            ]);
+        });
+    }
+
+    for (const selected of [false, true]) {
+        it(`preserves GET behavior for an included form with a ${selected ? 'selected' : 'blank'} file input`, async function () {
+            mockResponse('GET', '/include-file', 'OK');
+            createProcessedHTML(`
+                <form id="upload-form">
+                    <input name="q" value="hello">
+                    <input id="file" name="upload" type="file">
+                </form>
+                <button id="trigger" hx-get="/include-file" hx-include="#upload-form">Search</button>
+            `);
+            if (selected) {
+                const transfer = new DataTransfer();
+                transfer.items.add(new File([], 'empty.txt', { type: 'application/octet-stream' }));
+                find('#file').files = transfer.files;
+            }
+            find('#trigger').click();
+            await forRequest();
+            const params = new URL(fetchMock.calls[0].url, location.href).searchParams;
+            assert.equal(params.get('q'), 'hello');
+            assert.deepEqual(params.getAll('upload'), selected ? ['[object File]'] : []);
+        });
+    }
+
+    it('omits only the unselected file input in a multipart POST including a form', async function () {
+        mockResponse('POST', '/include-file', 'OK');
+        createProcessedHTML(`
+            <form id="upload-form">
+                <input name="upload" type="file">
+                <input id="file" name="upload" type="file">
+            </form>
+            <button id="trigger" hx-post="/include-file" hx-include="#upload-form"
+                    hx-encoding="multipart/form-data">Send</button>
+        `);
+        const transfer = new DataTransfer();
+        transfer.items.add(new File(['selected'], 'selected.txt', { type: 'text/plain' }));
+        find('#file').files = transfer.files;
+        find('#upload-form').addEventListener('formdata', event => {
+            event.formData.append('upload', new File([], '', { type: 'application/octet-stream', lastModified: 1 }));
+        });
+        find('#trigger').click();
+        await forRequest();
+        const files = fetchMock.calls[0].request.body.getAll('upload');
+        assert.deepEqual(files.map(file => file.name), ['selected.txt', '']);
+        assert.equal(await files[0].text(), 'selected');
+        assert.equal(files[1].lastModified, 1);
+    });
+
     it('button children inside hx-include container are not sent', async function () {
         mockResponse('GET', '/include', "OK")
         createProcessedHTML('<div id="container"><input name="i1" value="yes"><button name="btn" value="no">Click</button></div><button id="trigger" hx-get="/include" hx-include="#container">Go</button>')

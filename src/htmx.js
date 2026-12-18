@@ -1813,6 +1813,17 @@ var htmx = (() => {
 
             let formData = form ? new FormData(form) : new FormData()
             let included = form ? new Set(form.elements) : new Set()
+            let hxInclude = this.__attributeValue(elt, "hx-include");
+            let includeNodes = hxInclude ? this.__findAllExt(elt, hxInclude) : [];
+            let includedForms = new Set(form ? [form] : []);
+            for (let node of includeNodes) {
+                if (node.tagName !== 'FORM') continue;
+                for (let control of node.elements) {
+                    // Keep the triggering button's own value; FormData never includes it by default.
+                    if (control === elt && ['button', 'submit', 'reset', 'image'].includes(control.type)) continue;
+                    included.add(control);
+                }
+            }
             if (!form) {
                 if (validate && elt.reportValidity && !elt.reportValidity()) return
                 this.__addInputValues(elt, included, formData, isGet);
@@ -1821,10 +1832,30 @@ var htmx = (() => {
                 formData.append(submitter.name, submitter.value)
                 included.add(submitter);
             }
-            let hxInclude = this.__attributeValue(elt, "hx-include");
-            if (hxInclude) {
-                for (let node of this.__findAllExt(elt, hxInclude)) {
-                    if (validate && node.reportValidity && !node.reportValidity()) return
+            for (let node of includeNodes) {
+                if (validate && node.reportValidity && !node.reportValidity()) return
+                if (node.tagName === 'FORM') {
+                    if (includedForms.has(node)) continue;
+                    includedForms.add(node);
+                    // FormData creates a placeholder for each unselected file input.
+                    // Keep hx-include's existing behavior of omitting those inputs.
+                    let emptyFiles = new Map();
+                    for (let control of node.elements) {
+                        if (control.tagName === 'INPUT' && control.type === 'file' && control.name &&
+                            !control.files.length && !control.matches(':disabled') && !control.closest('datalist')) {
+                            emptyFiles.set(control.name, (emptyFiles.get(control.name) ?? 0) + 1);
+                        }
+                    }
+                    for (let [name, value] of new FormData(node)) {
+                        let emptyCount = emptyFiles.get(name);
+                        if (emptyCount && value instanceof File && value.name === '' && value.size === 0 &&
+                            value.type === 'application/octet-stream') {
+                            emptyFiles.set(name, emptyCount - 1);
+                            continue;
+                        }
+                        formData.append(name, value);
+                    }
+                } else {
                     this.__addInputValues(node, included, formData);
                 }
             }
